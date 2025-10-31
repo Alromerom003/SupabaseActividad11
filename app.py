@@ -1,5 +1,5 @@
 from flask import Flask, render_template_string, request, redirect, session, url_for, flash
-from supabase import create_client, Client, PostgrestAPIError, AuthApiError
+from supabase import create_client, Client
 from dotenv import load_dotenv
 import os
 
@@ -11,8 +11,7 @@ load_dotenv()
 def env_ok():
     return bool(os.getenv("SUPABASE_URL")) and bool(os.getenv("SUPABASE_KEY"))
 
-def get_supabase() -> Client:
-    # Crea el cliente solo cuando hay variables (evita crash en import)
+def get_supabase() -> Client | None:
     url = os.getenv("SUPABASE_URL")
     key = os.getenv("SUPABASE_KEY")
     if not url or not key:
@@ -203,10 +202,8 @@ def login():
                 session["user_email"] = result.user.email
                 return redirect("/")
             return render_template_string(TEMPLATE_LOGIN, error="Credenciales incorrectas.")
-        except AuthApiError as e:
-            return render_template_string(TEMPLATE_LOGIN, error=getattr(e, "message", str(e)))
         except Exception as e:
-            return render_template_string(TEMPLATE_LOGIN, error=f"Error inesperado: {e}")
+            return render_template_string(TEMPLATE_LOGIN, error=f"Error: {e}")
     return render_template_string(TEMPLATE_LOGIN)
 
 @app.route("/register", methods=["GET", "POST"])
@@ -224,7 +221,7 @@ def register():
                 return redirect(url_for("login"))
             else:
                 flash("No se pudo completar el registro. Inténtalo de nuevo.", "error")
-        except (AuthApiError, Exception) as e:
+        except Exception as e:
             return render_template_string(TEMPLATE_REGISTER, error=str(e))
     return render_template_string(TEMPLATE_REGISTER)
 
@@ -253,9 +250,8 @@ def add():
             "user_id": user_id
         }).execute()
         flash("Tarea agregada exitosamente.", "success")
-    except (PostgrestAPIError, Exception) as e:
-        msg = getattr(e, "message", str(e))
-        flash(f"Error al agregar la tarea: {msg}", "error")
+    except Exception as e:
+        flash(f"Error al agregar la tarea: {e}", "error")
     return redirect("/")
 
 # UPDATE (mostrar formulario)
@@ -289,8 +285,8 @@ def edit_save(task_id):
         client = get_supabase()
         client.table("tasks").update({"title": title}).eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea actualizada.", "success")
-    except (PostgrestAPIError, Exception) as e:
-        flash(f"No se pudo actualizar: {getattr(e,'message',e)}", "error")
+    except Exception as e:
+        flash(f"No se pudo actualizar: {e}", "error")
     return redirect("/")
 
 # UPDATE (marcar completada)
@@ -305,8 +301,8 @@ def done(task_id):
         client = get_supabase()
         client.table("tasks").update({"done": True}).eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea marcada como completada.", "success")
-    except (PostgrestAPIError, Exception) as e:
-        flash(f"No se pudo actualizar la tarea: {getattr(e, 'message', e)}", "error")
+    except Exception as e:
+        flash(f"No se pudo actualizar la tarea: {e}", "error")
     return redirect("/")
 
 # DELETE
@@ -321,8 +317,8 @@ def delete(task_id):
         client = get_supabase()
         client.table("tasks").delete().eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea eliminada exitosamente.", "success")
-    except (PostgrestAPIError, Exception) as e:
-        flash(f"No se pudo eliminar la tarea: {getattr(e, 'message', e)}", "error")
+    except Exception as e:
+        flash(f"No se pudo eliminar la tarea: {e}", "error")
     return redirect("/")
 
 # =========================
