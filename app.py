@@ -7,9 +7,17 @@ import os
 # Configuración básica
 # =========================
 load_dotenv()
-url = os.getenv("SUPABASE_URL")
-key = os.getenv("SUPABASE_KEY")
-supabase: Client = create_client(url, key)
+
+def env_ok():
+    return bool(os.getenv("SUPABASE_URL")) and bool(os.getenv("SUPABASE_KEY"))
+
+def get_supabase() -> Client:
+    # Crea el cliente solo cuando hay variables (evita crash en import)
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_KEY")
+    if not url or not key:
+        return None
+    return create_client(url, key)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "change-me")
@@ -17,6 +25,22 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY", "change-me")
 # =========================
 # Templates
 # =========================
+
+TEMPLATE_ENV_MISSING = """
+<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Config requerida</title>
+<style>body{font-family:Arial;background:#f6f7fb;margin:40px}code{background:#eee;padding:2px 4px;border-radius:4px}</style>
+</head><body>
+<h2>Faltan variables de entorno en Render</h2>
+<p>Debes configurar en <b>Render → Settings → Environment</b>:</p>
+<ul>
+  <li><code>SUPABASE_URL</code> = https://xxxxx.supabase.co</li>
+  <li><code>SUPABASE_KEY</code> = ANON (public) key de tu proyecto</li>
+  <li><code>FLASK_SECRET_KEY</code> = cadena aleatoria</li>
+</ul>
+<p>Después haz <i>Manual Deploy → Clear build cache & deploy</i> y vuelve a intentar.</p>
+<p><a href="/envcheck">Verificar estado de variables</a></p>
+</body></html>
+"""
 
 TEMPLATE_LOGIN = """
 <!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Login</title>
@@ -133,25 +157,47 @@ a { color:#007bff; text-decoration:none; }
 """
 
 # =========================
-# Rutas
+# Rutas de diagnóstico
+# =========================
+
+@app.route("/healthz")
+def healthz():
+    return "ok", 200
+
+@app.route("/envcheck")
+def envcheck():
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_KEY")
+    have_url = "✅" if url else "❌"
+    have_key = "✅" if key else "❌"
+    return f"SUPABASE_URL: {have_url}<br>SUPABASE_KEY: {have_key}<br>FLASK_SECRET_KEY: {'✅' if os.getenv('FLASK_SECRET_KEY') else '❌'}", 200
+
+# =========================
+# Rutas de la app
 # =========================
 
 @app.route("/")
 def home():
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     user_id = session["user_id"]
     user_email = session["user_email"]
-    res = supabase.table("tasks").select("*").eq("user_id", user_id).order("id").execute()
+    client = get_supabase()
+    res = client.table("tasks").select("*").eq("user_id", user_id).order("id").execute()
     return render_template_string(TEMPLATE_TASKS, tasks=res.data or [], email=user_email)
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if request.method == "POST":
         email = request.form["email"]
         password = request.form["password"]
         try:
-            result = supabase.auth.sign_in_with_password({"email": email, "password": password})
+            client = get_supabase()
+            result = client.auth.sign_in_with_password({"email": email, "password": password})
             if result.user:
                 session["user_id"] = result.user.id
                 session["user_email"] = result.user.email
@@ -165,11 +211,14 @@ def login():
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if request.method == "POST":
         email = request.form["email"]
         password = request.form["password"]
         try:
-            result = supabase.auth.sign_up({"email": email, "password": password})
+            client = get_supabase()
+            result = client.auth.sign_up({"email": email, "password": password})
             if result.user:
                 flash("¡Registro exitoso! Ahora puedes iniciar sesión.", "success")
                 return redirect(url_for("login"))
@@ -187,6 +236,8 @@ def logout():
 # CREATE
 @app.route("/add", methods=["POST"])
 def add():
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     title = request.form["title"].strip()
@@ -195,8 +246,8 @@ def add():
         return redirect("/")
     user_id = session["user_id"]
     try:
-        # NO mandamos 'id'; lo autogenera la BD (bigint identity)
-        supabase.table("tasks").insert({
+        client = get_supabase()
+        client.table("tasks").insert({
             "title": title,
             "done": False,
             "user_id": user_id
@@ -207,23 +258,26 @@ def add():
         flash(f"Error al agregar la tarea: {msg}", "error")
     return redirect("/")
 
-# READ -> ya se hace en "/" mostrando la lista
-
 # UPDATE (mostrar formulario)
 @app.route("/edit/<int:task_id>", methods=["GET"])
 def edit_form(task_id):
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     user_id = session["user_id"]
-    res = supabase.table("tasks").select("*").eq("id", task_id).eq("user_id", user_id).maybe_single().execute()
+    client = get_supabase()
+    res = client.table("tasks").select("*").eq("id", task_id).eq("user_id", user_id).maybe_single().execute()
     if not res.data:
         flash("Tarea no encontrada.", "error")
         return redirect("/")
     return render_template_string(TEMPLATE_EDIT, task=res.data)
 
-# UPDATE (guardar cambios)
+# UPDATE (guardar)
 @app.route("/edit/<int:task_id>", methods=["POST"])
 def edit_save(task_id):
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     user_id = session["user_id"]
@@ -232,7 +286,8 @@ def edit_save(task_id):
         flash("El título no puede estar vacío.", "error")
         return redirect(url_for("edit_form", task_id=task_id))
     try:
-        supabase.table("tasks").update({"title": title}).eq("id", task_id).eq("user_id", user_id).execute()
+        client = get_supabase()
+        client.table("tasks").update({"title": title}).eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea actualizada.", "success")
     except (PostgrestAPIError, Exception) as e:
         flash(f"No se pudo actualizar: {getattr(e,'message',e)}", "error")
@@ -241,11 +296,14 @@ def edit_save(task_id):
 # UPDATE (marcar completada)
 @app.route("/done/<int:task_id>")
 def done(task_id):
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     user_id = session["user_id"]
     try:
-        supabase.table("tasks").update({"done": True}).eq("id", task_id).eq("user_id", user_id).execute()
+        client = get_supabase()
+        client.table("tasks").update({"done": True}).eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea marcada como completada.", "success")
     except (PostgrestAPIError, Exception) as e:
         flash(f"No se pudo actualizar la tarea: {getattr(e, 'message', e)}", "error")
@@ -254,11 +312,14 @@ def done(task_id):
 # DELETE
 @app.route("/delete/<int:task_id>")
 def delete(task_id):
+    if not env_ok():
+        return render_template_string(TEMPLATE_ENV_MISSING)
     if "user_id" not in session:
         return redirect("/login")
     try:
         user_id = session["user_id"]
-        supabase.table("tasks").delete().eq("id", task_id).eq("user_id", user_id).execute()
+        client = get_supabase()
+        client.table("tasks").delete().eq("id", task_id).eq("user_id", user_id).execute()
         flash("Tarea eliminada exitosamente.", "success")
     except (PostgrestAPIError, Exception) as e:
         flash(f"No se pudo eliminar la tarea: {getattr(e, 'message', e)}", "error")
