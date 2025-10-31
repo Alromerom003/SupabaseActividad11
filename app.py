@@ -3,14 +3,20 @@ from supabase import create_client, Client, PostgrestAPIError, AuthApiError
 from dotenv import load_dotenv
 import os
 
+# =========================
 # Configuración básica
+# =========================
 load_dotenv()
 url = os.getenv("SUPABASE_URL")
 key = os.getenv("SUPABASE_KEY")
 supabase: Client = create_client(url, key)
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY")
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "change-me")
+
+# =========================
+# Templates
+# =========================
 
 TEMPLATE_LOGIN = """
 <!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Login</title>
@@ -19,17 +25,22 @@ body { font-family: Arial; background: #f6f7fb; display: flex; justify-content: 
 form { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px #ccc; }
 input { display: block; margin: 10px 0; padding: 8px; width: 250px; }
 button { padding: 8px 15px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; }
+a { color:#007bff; text-decoration:none; }
 </style></head>
 <body>
 <form method="POST" action="/login">
-  <h2> Sistema de registro de tareas </h2>
-  <h4> Iniciar sesión</h4>
+  <h2>Sistema de registro de tareas</h2>
+  <h4>Iniciar sesión</h4>
   <input type="email" name="email" placeholder="Correo electrónico" required>
   <input type="password" name="password" placeholder="Contraseña" required>
   <button type="submit">Entrar</button>
   <p>¿No tienes cuenta? <a href="/register">Regístrate</a></p>
   {% if error %}<p style="color:red;">{{error}}</p>{% endif %}
-  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p style="color:{{'green' if category == 'success' else 'red'}};">{{ message }}</p>{% endfor %}{% endwith %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <p style="color:{{'green' if category == 'success' else 'red'}};">{{ message }}</p>
+    {% endfor %}
+  {% endwith %}
 </form></body></html>
 """
 
@@ -40,10 +51,11 @@ body { font-family: Arial; background: #f6f7fb; display: flex; justify-content: 
 form { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px #ccc; }
 input { display: block; margin: 10px 0; padding: 8px; width: 250px; }
 button { padding: 8px 15px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; }
+a { color:#007bff; text-decoration:none; }
 </style></head>
 <body>
 <form method="POST" action="/register">
-  <h2> Crear cuenta</h2>
+  <h2>Crear cuenta</h2>
   <input type="email" name="email" placeholder="Correo electrónico" required>
   <input type="password" name="password" placeholder="Contraseña" required>
   <button type="submit">Registrarme</button>
@@ -64,10 +76,15 @@ button:hover { background: #0056b3; }
 table { width: 100%; border-collapse: collapse; margin-top: 20px; background: white; }
 th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; }
 tr:hover { background: #f1f1f1; }
+a { color:#007bff; text-decoration:none; }
 </style></head>
 <body>
-  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<p style="color:{{'green' if category == 'success' else 'red'}};">{{ message }}</p>{% endfor %}{% endwith %}
-  <h1> Tareas de {{email}}</h1>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <p style="color:{{'green' if category == 'success' else 'red'}};">{{ message }}</p>
+    {% endfor %}
+  {% endwith %}
+  <h1>Tareas de {{email}}</h1>
   <form method="POST" action="/add">
     <input type="text" name="title" placeholder="Nueva tarea..." required>
     <button type="submit">Agregar</button>
@@ -81,6 +98,7 @@ tr:hover { background: #f1f1f1; }
         <td>{{"✔️" if t['done'] else "❌"}}</td>
         <td>
             {% if not t['done'] %}
+                <a href="/edit/{{t['id']}}">Editar</a> |
                 <a href="/done/{{t['id']}}">Marcar completada</a>
             {% else %}
                 <a href="/delete/{{t['id']}}">Eliminar</a>
@@ -93,14 +111,39 @@ tr:hover { background: #f1f1f1; }
 </body></html>
 """
 
+TEMPLATE_EDIT = """
+<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Editar tarea</title>
+<style>
+body { font-family: Arial; background:#f6f7fb; display:flex; justify-content:center; align-items:center; height:100vh; margin:0; }
+form { background:white; padding:30px; border-radius:10px; box-shadow:0 0 10px #ccc; width:360px; }
+input { display:block; width:100%; padding:8px; margin:8px 0; }
+button { padding:8px 15px; border:none; border-radius:4px; cursor:pointer; }
+.btn { background:#007bff; color:white; }
+a { color:#007bff; text-decoration:none; }
+</style></head>
+<body>
+<form method="POST" action="/edit/{{task['id']}}">
+  <h3>Editar tarea</h3>
+  <label>Título</label>
+  <input type="text" name="title" value="{{task['title']}}" required>
+  <button class="btn" type="submit">Guardar</button>
+  <a href="/">Cancelar</a>
+</form>
+</body></html>
+"""
+
+# =========================
+# Rutas
+# =========================
+
 @app.route("/")
 def home():
     if "user_id" not in session:
         return redirect("/login")
     user_id = session["user_id"]
     user_email = session["user_email"]
-    res = supabase.table("tasks").select("*").eq("user_id", user_id).execute()
-    return render_template_string(TEMPLATE_TASKS, tasks=res.data, email=user_email)
+    res = supabase.table("tasks").select("*").eq("user_id", user_id).order("id").execute()
+    return render_template_string(TEMPLATE_TASKS, tasks=res.data or [], email=user_email)
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -112,11 +155,10 @@ def login():
             if result.user:
                 session["user_id"] = result.user.id
                 session["user_email"] = result.user.email
-                print(f"DEBUG: User {email} logged in successfully. User ID: {result.user.id}") 
                 return redirect("/")
             return render_template_string(TEMPLATE_LOGIN, error="Credenciales incorrectas.")
         except AuthApiError as e:
-            return render_template_string(TEMPLATE_LOGIN, error=e.message)
+            return render_template_string(TEMPLATE_LOGIN, error=getattr(e, "message", str(e)))
         except Exception as e:
             return render_template_string(TEMPLATE_LOGIN, error=f"Error inesperado: {e}")
     return render_template_string(TEMPLATE_LOGIN)
@@ -126,7 +168,6 @@ def register():
     if request.method == "POST":
         email = request.form["email"]
         password = request.form["password"]
-
         try:
             result = supabase.auth.sign_up({"email": email, "password": password})
             if result.user:
@@ -136,7 +177,6 @@ def register():
                 flash("No se pudo completar el registro. Inténtalo de nuevo.", "error")
         except (AuthApiError, Exception) as e:
             return render_template_string(TEMPLATE_REGISTER, error=str(e))
-
     return render_template_string(TEMPLATE_REGISTER)
 
 @app.route("/logout")
@@ -144,20 +184,61 @@ def logout():
     session.clear()
     return redirect("/login")
 
+# CREATE
 @app.route("/add", methods=["POST"])
 def add():
     if "user_id" not in session:
         return redirect("/login")
-    title = request.form["title"]
+    title = request.form["title"].strip()
+    if not title:
+        flash("El título no puede estar vacío.", "error")
+        return redirect("/")
     user_id = session["user_id"]
     try:
-        supabase.table("tasks").insert({"title": title, "done": False, "user_id": user_id}).execute()
+        # NO mandamos 'id'; lo autogenera la BD (bigint identity)
+        supabase.table("tasks").insert({
+            "title": title,
+            "done": False,
+            "user_id": user_id
+        }).execute()
         flash("Tarea agregada exitosamente.", "success")
     except (PostgrestAPIError, Exception) as e:
-        print(f"ERROR AL INSERTAR: {getattr(e, 'message', e)}")
-        flash(f"Error al agregar la tarea: {getattr(e, 'message', e)}", "error")
+        msg = getattr(e, "message", str(e))
+        flash(f"Error al agregar la tarea: {msg}", "error")
     return redirect("/")
 
+# READ -> ya se hace en "/" mostrando la lista
+
+# UPDATE (mostrar formulario)
+@app.route("/edit/<int:task_id>", methods=["GET"])
+def edit_form(task_id):
+    if "user_id" not in session:
+        return redirect("/login")
+    user_id = session["user_id"]
+    res = supabase.table("tasks").select("*").eq("id", task_id).eq("user_id", user_id).maybe_single().execute()
+    if not res.data:
+        flash("Tarea no encontrada.", "error")
+        return redirect("/")
+    return render_template_string(TEMPLATE_EDIT, task=res.data)
+
+# UPDATE (guardar cambios)
+@app.route("/edit/<int:task_id>", methods=["POST"])
+def edit_save(task_id):
+    if "user_id" not in session:
+        return redirect("/login")
+    user_id = session["user_id"]
+    title = request.form["title"].strip()
+    if not title:
+        flash("El título no puede estar vacío.", "error")
+        return redirect(url_for("edit_form", task_id=task_id))
+    try:
+        supabase.table("tasks").update({"title": title}).eq("id", task_id).eq("user_id", user_id).execute()
+        flash("Tarea actualizada.", "success")
+    except (PostgrestAPIError, Exception) as e:
+        flash(f"No se pudo actualizar: {getattr(e,'message',e)}", "error")
+    return redirect("/")
+
+# UPDATE (marcar completada)
 @app.route("/done/<int:task_id>")
 def done(task_id):
     if "user_id" not in session:
@@ -170,6 +251,7 @@ def done(task_id):
         flash(f"No se pudo actualizar la tarea: {getattr(e, 'message', e)}", "error")
     return redirect("/")
 
+# DELETE
 @app.route("/delete/<int:task_id>")
 def delete(task_id):
     if "user_id" not in session:
@@ -182,6 +264,9 @@ def delete(task_id):
         flash(f"No se pudo eliminar la tarea: {getattr(e, 'message', e)}", "error")
     return redirect("/")
 
+# =========================
+# Run
+# =========================
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
